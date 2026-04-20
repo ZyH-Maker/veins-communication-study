@@ -1,209 +1,250 @@
-# 通信机制说明
+# Communication Mechanism
 
-## 当前场景用了什么通信
-当前项目已经不是早期“只发一条减速 WSM”的版本了，而是两层通信：
+## 1. 当前场景的通信结构
 
-1. 周期状态广播  
-代码里是自定义的 `ApplicationLayerTestMessage`，`messageType = 0`。  
-它承担“简化 BSM”的角色，但实现上仍然走 Veins 的普通 `WSM` 路径。
+当前项目不是“所有车都参与协同控制”，而是分成两层：
 
-2. 紧急事件告警  
-代码里是同一个消息类型，`messageType = 1`。  
-它承担“紧急 WSM”的角色，只在头车发生事件时广播。
+1. 背景随机交通  
+   这些车只负责形成真实城市交通干扰，不参与 platoon 通信逻辑。
+2. 固定四车 platoon  
+   只有 `car0`、`car1`、`car2`、`car3` 会参与：
+   - 周期状态广播
+   - 紧急事件广播
+   - 简化 CACC 控制
 
-消息定义见：
+这条边界是在应用层里做的，不是通过单独的 node 类型区分。
+
+## 2. 当前用的消息类型
+
+当前项目统一使用：
+
 - [ApplicationLayerTestMessage.msg](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTestMessage.msg)
 
-## 为什么这样设计
-当前实验关心的是“真实无线通信会不会帮助车队更早、更平滑地响应头车事件”。
+它承载两类消息：
 
-只做单次事件消息，不足以体现正常巡航阶段的协同信息共享。  
-只做周期状态广播，又不足以体现突发事件时的快速告警。
+### 周期状态广播
 
-所以当前版本拆成：
+- `messageType = 0`
+- 作用相当于“项目自定义的 BSM 风格状态广播”
 
-- `WithBSM`
-  周期广播状态，后车根据“直接前车 + 头车”的信息做协同控制
+### 紧急事件广播
 
-- `WithBSMAndEmergency`
-  在 `WithBSM` 的基础上，头车事件发生时再发紧急告警
+- `messageType = 1`
+- 作用相当于“项目自定义的紧急 WSM”
 
-## WSM / BSM / WSA 在这个项目里的关系
+## 3. 为什么不用 Veins 内置 BSM
 
-### WSM
-在 Veins 里，只要你的消息继承自 `BaseFrame1609_4`，又不是 `DemoSafetyMessage` 和 `DemoServiceAdvertisment`，它就会走普通 `WSM` 路径，也就是：
+Veins 内置 BSM 更偏向标准示例消息。
 
-- 发送入口：`sendDown(...)`
-- 接收入口：`onWSM(BaseFrame1609_4*)`
+当前项目需要统一携带：
 
-当前项目的两类自定义消息都走这条路径。
+- 发送车 ID
+- 位置
+- 道路 ID
+- lanePosition
+- 速度
+- 加速度
+- 发送时间戳
+- 事件 ID
+- 推荐目标速度
+- 推荐制动时长
 
-### BSM
-Veins 自带的标准安全广播类型是 `DemoSafetyMessage`，对应接收入口：
+所以这里使用的是“BSM 风格的自定义消息”，但底层仍然走 Veins 的 802.11p 无线栈。
 
-- `onBSM(DemoSafetyMessage*)`
+## 4. 当前消息走哪条协议路径
 
-当前项目没有直接启用 Veins 自带 `DemoSafetyMessage`。  
-原因是我们需要在一个统一的自定义消息里同时携带：
+因为消息继承自：
 
-- 发送者道路 ID
-- 发送者 lanePosition
-- 发送者速度、加速度
-- 事件目标速度
-- 推荐制动时间
+- `veins::BaseFrame1609_4`
 
-所以当前实现采用的是“BSM 风格的自定义周期状态广播”，不是 Veins 内置 BSM 类。
+所以发送和接收路径仍然是普通 WSM 路径：
 
-### WSA
-`WSA` 用于多信道场景下的服务宣告。  
-当前实验没有启用它，因为配置里关闭了 SCH/CCH 切换：
+- 发送：`sendDown(...)`
+- 接收：`onWSM(BaseFrame1609_4*)`
+
+也就是说：
+
+- 周期状态广播：逻辑上是 BSM 风格
+- 实现路径上：仍然走 Veins 的 WSM / 1609.4 / 802.11p
+
+## 5. WSA 在这里为什么没用
+
+当前配置里：
 
 - `*.**.nic.mac1609_4.useServiceChannel = false`
 - `*.node[*].appl.dataOnSch = false`
 
 因此：
 
-- 所有消息都直接在 CCH 上发送
-- 不切业务信道
-- 不需要 `WSA`
+- 所有消息都直接在 CCH 上发
+- 不切到 SCH
+- 不需要 WSA 做服务宣告
 
-## 当前消息发送链路
+## 6. 周期状态广播怎么发送
 
-### 周期状态广播
-1. 所有车辆都会在定时器 `statusEvt` 触发时执行 `broadcastPeriodicStatus()`
-2. 应用层构造 `ApplicationLayerTestMessage`
-3. `messageType` 设为 `0`
-4. 填入：
-   - 车辆 ID
-   - 位置
-   - 道路 ID
-   - lanePosition
-   - 速度
-   - 加速度
-   - 时间戳
-5. 调用 `sendDown(...)`
-6. 经过 Veins 的 MAC/PHY/传播过程
-7. 接收端进入 `onWSM(...)`
-8. `messageType == 0` 时，转到 `handleStatusMessage(...)`
-9. 后车更新缓存的前车/头车状态，并尝试执行简化协同控制
+当前只有 platoon 车会周期发状态消息。
 
-### 紧急事件告警
-1. 只有头车会在 `handlePositionUpdate(...)` 中调用 `maybeTriggerLeaderEvent()`
-2. 当头车到达指定道路和指定位置时，触发一次事件
-3. 头车先执行：
-   - `traciVehicle->slowDown(eventTargetSpeed, leaderBrakeDuration)`
-4. 如果启用了紧急告警：
-   - 调用 `broadcastEmergencyWarning()`
-5. 应用层构造 `ApplicationLayerTestMessage`
-6. `messageType` 设为 `1`
-7. 填入：
-   - 事件编号
-   - 发送位置
-   - 目标速度
-   - 推荐制动时间
-   - 时间戳
-8. 调用 `sendDown(...)`
-9. 接收端进入 `onWSM(...)`
-10. `messageType == 1` 时，转到 `handleEmergencyWarning(...)`
-11. 后车记录时延、快速减速、改变颜色、绘制传播线
+发送入口在：
 
-## 当前消息里有哪些字段
+- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
+  `broadcastPeriodicStatus()`
 
-### 周期状态广播关注字段
-- `messageType`
-- `senderExternalId`
-- `senderPos`
-- `senderRoadId`
-- `senderLanePosition`
-- `senderSpeed`
-- `senderAcceleration`
-- `sendTime`
+流程是：
 
-### 紧急事件告警关注字段
-- `messageType`
-- `senderExternalId`
-- `senderPos`
+1. `initializeRole()` 判断这辆车是否属于 `car0..car3`
+2. 如果是 platoon 成员，并且当前配置启用了 `periodicStatusEnabled`
+3. 通过自消息 `statusEvt` 周期触发 `broadcastPeriodicStatus()`
+4. 构造 `ApplicationLayerTestMessage`
+5. 填入：
+   - `senderExternalId`
+   - `senderPos`
+   - `senderRoadId`
+   - `senderLanePosition`
+   - `senderSpeed`
+   - `senderAcceleration`
+   - `sendTime`
+6. 调 `sendDown(...)`
+
+## 7. 周期状态广播收到后怎么处理
+
+接收入口在：
+
+- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
+  `onWSM(...)`
+  `handleStatusMessage(...)`
+
+处理流程是：
+
+1. 非 platoon 车辆直接忽略
+2. 只有 `car0..car3` 会缓存状态
+3. 后车更新：
+   - 直接前车最新状态
+   - 头车最新状态
+4. 如果当前车不是头车，则尝试执行 `maybeApplyCooperativeControl()`
+
+## 8. 简化 CACC 控制怎么做
+
+当前控制律是：
+
+\[
+d^* = d_0 + h v
+\]
+
+\[
+e = gap - d^*
+\]
+
+\[
+a_{cmd} =
+k_{gap} e
++ k_{pred,v}(v_{pred} - v)
++ k_{lead,v}(v_{lead} - v)
++ k_{pred,a} a_{pred}
++ k_{lead,a} a_{lead}
+\]
+
+再把控制量离散成目标速度：
+
+\[
+v_{target} = v + a_{cmd} \cdot T
+\]
+
+然后通过：
+
+- `traciVehicle->slowDown(targetSpeed, cooperativeBrakeDuration)`
+
+把目标速度交给 SUMO。
+
+这意味着当前不是重写 SUMO car-following，而是在 SUMO 之上叠加一个通信前馈控制层。
+
+## 9. 紧急事件广播怎么发送
+
+只有头车 `car0` 会触发紧急事件。
+
+当前是：
+
+- 预热一段时间后
+- 按固定周期重复触发事件
+
+发送入口在：
+
+- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
+  `triggerLeaderEvent()`
+  `broadcastEmergencyWarning()`
+
+发送内容包括：
+
 - `eventId`
 - `sendTime`
 - `targetSpeed`
 - `recommendedBrakeDuration`
+- `senderPos`
 
-## 后车是怎么处理通信消息的
+并且同一事件会重复广播多次，提高可靠性。
 
-### 收到状态广播后
-后车不会简单地“也减速 50%”。  
-它会读取：
+## 10. 紧急消息收到后怎么处理
 
-- 自己和直接前车的车间距
-- 直接前车速度
-- 头车速度
-- 目标时间头距
+入口在：
 
-然后通过简化控制律计算一个新的 `targetSpeed`，再用：
+- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
+  `handleEmergencyWarning(...)`
 
-- `traciVehicle->slowDown(targetSpeed, cooperativeBrakeDuration)`
+处理流程：
 
-把这个速度目标下发给 SUMO。
+1. 只有 platoon 后车会处理
+2. 非头车、并且发送者必须是头车
+3. 按 `eventId` 去重，避免重复处理同一事件
+4. 记录紧急消息时延
+5. 调用：
+   - `slowDown(targetSpeed, recommendedBrakeDuration)`
+6. 修改颜色并画传播线
 
-这意味着当前方案不是重写 SUMO 跟车模型，而是：
+## 11. 时延和丢包在哪里体现
 
-- 继续保留 SUMO 底层运动与安全约束
-- 在应用层额外加入通信前馈信息
-
-### 收到紧急告警后
-后车会切到更强的响应：
-
-- 记录传播时延
-- 调用 `slowDown(targetSpeed, recommendedBrakeDuration)`
-- 改成绿色
-- 在画布上画消息传播线
-
-## 传播时延和丢包在哪里体现
+当前仍然走 Veins 原生无线通信栈，所以：
 
 ### 传播时延
+
 实现位置：
+
 - [ChannelAccess.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins/src/veins/base/connectionManager/ChannelAccess.cc)
 
-关键开关：
+配置开关：
+
 - [omnetpp.ini](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/omnetpp.ini)
   `*.**.nic.phy80211p.usePropagationDelay = true`
 
-### 接收判决、误码、碰撞
-实现位置：
-- [Decider80211p.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins/src/veins/modules/phy/Decider80211p.cc)
+### 丢包 / 接收失败
 
-### MAC 层排队与退避
-实现位置：
+由这些共同决定：
+
+- 发射功率
+- 最小接收门限
+- 噪声底
+- 路径损耗
+- 建筑物阴影
+- MAC 竞争
+
+主要代码位置：
+
+- [Decider80211p.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins/src/veins/modules/phy/Decider80211p.cc)
 - [Mac1609_4.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins/src/veins/modules/mac/ieee80211p/Mac1609_4.cc)
 
-## 哪些配置决定通信效果
-主要在：
+## 12. 建筑物遮挡现在是否生效
 
-- [omnetpp.ini](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/omnetpp.ini)
-- [config.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/config.xml)
+是生效的。
 
-关键参数包括：
+当前 `config.xml` 已经启用了：
 
-- `txPower`
-- `bitrate`
-- `minPowerLevel`
-- `noiseFloor`
-- `maxInterfDist`
-- `usePropagationDelay`
-- `SimplePathlossModel.alpha`
+- `SimplePathlossModel`
+- `SimpleObstacleShadowing`
 
-## 为什么现在不做多跳
-当前车队只有 4 辆车，而且是紧凑编队。  
-在这种尺度下，单跳覆盖通常足够。
+并且障碍物来自：
 
-因此当前实验先做：
+- [erlangen.poly.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen.poly.xml)
 
-- 头车单跳广播给所有后车
+所以这版场景已经不是“空旷跑道广播”，而是：
 
-这样做的好处是：
-
-- 结果更干净
-- 时延分析更直接
-- 更容易分清“跟车模型效果”和“通信效果”
-
-如果后面扩展到更长车队，再考虑多跳转发更合适。
+- 城市道路
+- 建筑物遮挡
+- 随机背景交通中的 platoon 通信

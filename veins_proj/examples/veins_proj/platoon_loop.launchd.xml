@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<launch>
-    <copy file="platoon_loop.net.xml" />
-    <copy file="platoon_loop.rou.xml" />
-    <copy file="platoon_loop.sumo.cfg" type="config" />
-</launch>

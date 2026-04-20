@@ -102,9 +102,15 @@ void ApplicationLayerTest::initializeRole()
     if (roleInitialized || !mobility) return;
 
     vehicleId = mobility->getExternalId();
-    isLeader = (vehicleId == leaderVehicleId);
+    const int vehicleIndex = extractVehicleIndex(vehicleId);
+    isPlatoonMember = (vehicleIndex >= 0 && vehicleIndex < platoonSize);
+    isLeader = isPlatoonMember && (vehicleId == leaderVehicleId);
     predecessorVehicleId = makePredecessorVehicleId();
     roleInitialized = true;
+
+    if (!isPlatoonMember) {
+        return;
+    }
 
     if (!vectorNamesInitialized) {
         speedVector.setName(("speed_" + vehicleId).c_str());
@@ -134,6 +140,7 @@ void ApplicationLayerTest::initializeRole()
 
 std::string ApplicationLayerTest::makePredecessorVehicleId() const
 {
+    if (!isPlatoonMember) return "";
     const int vehicleIndex = extractVehicleIndex(vehicleId);
     if (vehicleIndex <= 0) return "";
     return "car" + std::to_string(vehicleIndex - 1);
@@ -152,7 +159,7 @@ int ApplicationLayerTest::extractVehicleIndex(const std::string& id) const
 
 void ApplicationLayerTest::broadcastPeriodicStatus()
 {
-    if (!traciVehicle || !roleInitialized) return;
+    if (!traciVehicle || !roleInitialized || !isPlatoonMember) return;
 
     auto* wsm = new ApplicationLayerTestMessage();
     populateWSM(wsm);
@@ -238,6 +245,9 @@ void ApplicationLayerTest::broadcastEmergencyWarning()
 
 void ApplicationLayerTest::handleStatusMessage(const ApplicationLayerTestMessage* wsm)
 {
+    if (!isPlatoonMember) return;
+    const int senderIndex = extractVehicleIndex(wsm->getSenderExternalId());
+    if (senderIndex < 0 || senderIndex >= platoonSize) return;
     if (wsm->getSenderExternalId() == vehicleId) return;
 
     VehicleState& state = latestStates[wsm->getSenderExternalId()];
@@ -251,13 +261,14 @@ void ApplicationLayerTest::handleStatusMessage(const ApplicationLayerTestMessage
 
     statusMessagesReceived++;
 
-    if (!isLeader) {
+    if (isPlatoonMember && !isLeader) {
         maybeApplyCooperativeControl();
     }
 }
 
 void ApplicationLayerTest::handleEmergencyWarning(const ApplicationLayerTestMessage* wsm)
 {
+    if (!isPlatoonMember) return;
     if (isLeader) return;
     if (wsm->getSenderExternalId() != leaderVehicleId) return;
     if (wsm->getEventId() <= lastHandledEmergencyEventId) return;
@@ -279,6 +290,7 @@ void ApplicationLayerTest::handleEmergencyWarning(const ApplicationLayerTestMess
 
 void ApplicationLayerTest::maybeApplyCooperativeControl()
 {
+    if (!isPlatoonMember) return;
     if (!traciVehicle || predecessorVehicleId.empty()) return;
 
     auto predecessorIt = latestStates.find(predecessorVehicleId);
@@ -457,7 +469,7 @@ void ApplicationLayerTest::visualizeEmergencyReception(const ApplicationLayerTes
 
 void ApplicationLayerTest::updateMotionMetrics()
 {
-    if (!roleInitialized || !traciVehicle) return;
+    if (!roleInitialized || !traciVehicle || !isPlatoonMember) return;
 
     const double travelledDistance = traciVehicle->getDistanceTravelled();
     distanceByVehicle[vehicleId] = travelledDistance;

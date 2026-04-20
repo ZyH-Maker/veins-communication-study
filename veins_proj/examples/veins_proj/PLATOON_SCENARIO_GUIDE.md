@@ -1,162 +1,181 @@
-# 车队场景说明
+# Erlangen Random-Traffic Platoon Scenario
 
-## 场景目标
-这个示例的目标不是做复杂城市交通，而是做一个可控、可重复的车队通信实验。
+## 1. 场景目标
 
-当前实验关注：
+这个版本不再使用 `platoon_loop` 小型测试跑道，而是切换到官方 Veins 的 Erlangen 城市地图，并在地图上同时放入两类车辆：
 
-- 无通信时，后车只靠 SUMO 默认跟车模型反应
-- 有周期状态广播时，后车能否更早、更平滑地调整速度
-- 再加上紧急事件消息后，突发事件响应是否进一步改善
+1. 随机背景交通  
+   起点和终点随机，代表社会车辆。
+2. 固定四车 platoon  
+   车辆 ID 固定为 `car0`、`car1`、`car2`、`car3`，起点和终点固定，用来做有/无通信对比。
 
-## 路网结构
-当前路网是一个封闭双车道回路，但已经做成了：
+这样做的目的，是把实验从“人工小跑道”推进到“真实城市路网 + 建筑物遮挡 + 随机交通干扰”的条件下。
 
-- 很长的上下直道
-- 很短的左右连接边
+## 2. 地图与障碍物
 
-目的很明确：
+当前示例直接复用官方 Veins Erlangen 地图：
 
-- 让车辆大部分时间运行在直道上
-- 减少弯道限速和转弯扰动对车间距分析的干扰
+- [erlangen.net.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen.net.xml)
+- [erlangen.poly.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen.poly.xml)
+- [config.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/config.xml)
 
-相关文件：
+其中：
 
-- [platoon_loop.nod.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.nod.xml)
-- [platoon_loop.edg.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.edg.xml)
-- [platoon_loop.netccfg](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.netccfg)
-- [platoon_loop.net.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.net.xml)
+- `erlangen.net.xml` 是路网
+- `erlangen.poly.xml` 是建筑物多边形
+- `config.xml` 里开启了 `SimpleObstacleShadowing`
 
-## 车辆与路线
-当前场景固定为 4 辆车：
+这意味着当前通信仿真已经包含：
 
-- `car0`：头车
+- 路径损耗
+- 传播时延
+- 建筑物遮挡阴影
+
+## 3. 路由文件
+
+当前真正使用的路由文件是：
+
+- [erlangen_random_platoon.rou.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen_random_platoon.rou.xml)
+
+它由脚本自动生成：
+
+- [generate_erlangen_routes.py](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/generate_erlangen_routes.py)
+
+### 背景交通
+
+脚本会在 Erlangen 路网里：
+
+1. 解析可行驶 edge
+2. 构建 edge 级有向图
+3. 用固定随机种子抽样一批可达路径
+4. 为每辆背景车生成一条显式 route
+
+当前默认：
+
+- 背景车数：`180`
+- 仿真时长：`600s`
+- 随机种子：`20260420`
+
+这样有两个好处：
+
+1. 背景交通是“随机”的
+2. 但对同一版代码来说又是“可复现”的
+
+这保证了 `NoComm / WithBSM / WithBSMAndEmergency` 三组实验跑在同一份背景交通上，结果才可比。
+
+### 四车 platoon
+
+四辆车使用固定 route：
+
+- `car0`
 - `car1`
 - `car2`
 - `car3`
 
-它们都在同一车道出发，并且禁止换道。
+它们共用一条固定路径 `platoonRoute`，路径来自官方 Erlangen 示例中的长路线，因此：
 
-路线定义文件：
-- [platoon_loop.rou.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.rou.xml)
+- 起点固定
+- 终点固定
+- 运行路径固定
 
-这里的 `vType` 没有显式指定 `carFollowModel`，因此 SUMO 默认使用：
+背景车是随机的，但 platoon 本身是固定的。
 
-- `Krauss`
+## 4. 应用层控制范围
 
-关键参数是：
+虽然 `ApplicationLayerTest` 会实例化到所有车辆上，但当前代码只让 `car0..car3` 进入 platoon 控制逻辑。
 
-- `tau = 1.0`
-- `minGap = 2.5`
-- `sigma = 0.5`
-- `accel = 2.6`
-- `decel = 4.5`
+也就是说：
 
-## 三种配置
+- 背景车：仍按 SUMO 自己的交通规则运行
+- platoon 车：参与 BSM/CACC 和紧急消息逻辑
 
-### 1. `NoComm`
-只使用 SUMO 默认跟车模型。  
-没有无线通信。
+这个过滤逻辑在：
 
-### 2. `WithBSM`
-所有车辆周期广播状态。  
-后车根据“直接前车 + 头车”的状态做简化协同控制。
-
-### 3. `WithBSMAndEmergency`
-在 `WithBSM` 的基础上，头车到达指定位置后触发一次事件：
-
-- 头车减速到目标速度
-- 广播一条紧急事件消息
-- 后车收到后用更快的制动时间响应
-
-## 当前应用层做了什么
-应用层文件：
-
-- [ApplicationLayerTest.h](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.h)
 - [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
-- [ApplicationLayerTest.ned](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.ned)
-- [ApplicationLayerTestMessage.msg](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTestMessage.msg)
 
-当前实现分三部分：
+## 5. 三种实验模式
 
-1. 周期状态广播  
-所有车都可能周期发送状态消息
+主配置文件：
 
-2. 事件触发  
-只有头车会在指定道路和指定位置附近触发事件
+- [omnetpp.ini](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/omnetpp.ini)
 
-3. 协同控制  
-后车收到周期状态广播后，会计算一个新的目标速度并通过 TraCI 下发给 SUMO
+当前保留三种模式：
 
-## 为什么不是直接重写 SUMO 跟车模型
-当前项目采用的是“应用层通信增强控制”。
+### `NoComm`
 
-也就是：
+- platoon 不发周期状态广播
+- 不发紧急消息
+- 只靠 SUMO 跟车模型
 
-- SUMO 继续负责底层车辆运动
-- Veins 负责真实无线通信过程
-- 应用层根据通信结果给 SUMO 一个新的目标速度
+### `WithBSM`
 
-这样做的好处是：
+- platoon 周期发送状态消息
+- 后车根据前车 + 头车状态做简化 CACC
+- 不触发紧急消息
 
-- 代码复杂度可控
-- 逻辑更清晰
-- 容易单独分析通信时延和丢包的影响
+### `WithBSMAndEmergency`
 
-## 当前记录了哪些指标
-主要结果包括：
+- 先做 `WithBSM` 的周期状态广播
+- 再在头车上触发重复事件
+- 头车发送紧急事件消息
+- 后车在收到消息后做更快制动
 
-- `speed_car*`
-- `gap_car*`
-- `acceleration_car*`
-- `emergencyLatency_car*`
+## 6. 如何重新生成路由文件
 
-以及标量：
-
-- `statusMessagesSent`
-- `statusMessagesReceived`
-- `emergencyWarningsSent`
-- `emergencyWarningsReceived`
-- `meanEmergencyLatency`
-
-## 运行步骤
-
-### 1. 重新生成路网
-在 `examples/veins_proj` 目录下：
+如果你想换一批随机背景车流，不需要手改 XML，直接重新运行：
 
 ```bash
-netconvert -c platoon_loop.netccfg
+python generate_erlangen_routes.py
 ```
 
-### 2. 编译项目
-在 `veins_proj` 根目录下：
+这会重新生成：
 
-```bash
-python3 configure --with-veins=../veins
-make
-```
+- `erlangen_random_platoon.rou.xml`
 
-### 3. 运行三组实验
-在 `examples/veins_proj` 目录下：
+如果你希望仍然保持三组实验完全可比，就不要频繁改随机种子。
+
+## 7. 如何运行
+
+编译完 `veins_proj` 后，在 `examples/veins_proj` 下运行：
+
+### 无通信
 
 ```bash
 ../../bin/veins_proj_run -u Qtenv -c NoComm omnetpp.ini
+```
+
+### 周期状态广播
+
+```bash
 ../../bin/veins_proj_run -u Qtenv -c WithBSM omnetpp.ini
+```
+
+### 周期状态广播 + 紧急事件
+
+```bash
 ../../bin/veins_proj_run -u Qtenv -c WithBSMAndEmergency omnetpp.ini
 ```
 
-## 当前最值得看的图
-当前版本最建议保留 5 类结果：
+## 8. 当前最关键的文件
 
-1. `gap`
-2. `speed`
-3. `acceleration`
-4. `emergency latency`
-5. 状态广播与紧急消息的发送/接收统计
+场景配置：
 
-这样可以直接支撑你最核心的结论：
+- [omnetpp.ini](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/omnetpp.ini)
+- [Scenario.ned](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/Scenario.ned)
 
-- 通信是否让后车更早反应
-- 通信是否让速度和加速度更平滑
-- 通信是否改善了最小车间距
-- 紧急消息的传播时延有多大
+地图与障碍物：
+
+- [erlangen.net.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen.net.xml)
+- [erlangen.poly.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen.poly.xml)
+- [config.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/config.xml)
+
+路线与随机车流：
+
+- [erlangen_random_platoon.rou.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/erlangen_random_platoon.rou.xml)
+- [generate_erlangen_routes.py](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/generate_erlangen_routes.py)
+
+应用层逻辑：
+
+- [ApplicationLayerTest.ned](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.ned)
+- [ApplicationLayerTest.h](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.h)
+- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)

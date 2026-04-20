@@ -139,6 +139,7 @@ protected:
 
     bool roleInitialized = false;
     bool vectorNamesInitialized = false;
+    bool isPlatoonMember = false;
     bool isLeader = false;
     std::string vehicleId;
     std::string predecessorVehicleId;
