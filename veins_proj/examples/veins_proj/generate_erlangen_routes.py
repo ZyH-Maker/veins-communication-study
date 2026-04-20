@@ -31,7 +31,10 @@ NET_FILE = SCRIPT_DIR / "erlangen.net.xml"
 ROUTE_FILE = SCRIPT_DIR / "erlangen_random_platoon.rou.xml"
 
 SIM_END = 600.0
-BACKGROUND_VEHICLE_COUNT = 180
+# 背景车数量直接决定城市路网里的总体交通密度。
+# 之前 180 辆对 Erlangen 这种 2.5km 量级地图来说偏稀，四车 platoon 容易只遇到零散干扰。
+# 这里提高到 420，让 platoon 更稳定地运行在已有随机车流中。
+BACKGROUND_VEHICLE_COUNT = 420
 MIN_ROUTE_HOPS = 8
 MAX_ROUTE_HOPS = 45
 SEED = 20260420
@@ -180,27 +183,38 @@ def build_route_xml(background_routes: list[tuple[float, list[str]]]) -> str:
     lines.append('    <vType id="platoonCar" accel="3.2" decel="4.5" sigma="0.1" length="5.0" minGap="1.5" maxSpeed="16" color="1,0.2,0.2" lcStrategic="0" lcCooperative="0" lcSpeedGain="0" lcKeepRight="0"/>')
     lines.append(f'    <route id="platoonRoute" edges="{" ".join(PLATOON_ROUTE_EDGES)}"/>')
     lines.append("")
-
-    # The platoon departs after background traffic has already entered the map.
-    # This makes the comparison closer to "platoon driving inside random urban
-    # traffic" instead of "platoon driving on an empty map".
-    platoon_departures = [50.0, 50.8, 51.6, 52.4]
-    for index, depart_time in enumerate(platoon_departures):
-        lines.append(
-            f'    <vehicle id="car{index}" type="platoonCar" route="platoonRoute" '
-            f'depart="{depart_time:.1f}" departLane="best" departSpeed="max"/>'
-        )
-
-    lines.append("")
+    route_lines: list[str] = []
+    vehicle_rows: list[tuple[float, str]] = []
 
     for index, (depart_time, route_edges) in enumerate(background_routes):
         route_id = f"bgRoute{index:04d}"
         vehicle_id = f"bg{index:04d}"
-        lines.append(f'    <route id="{route_id}" edges="{" ".join(route_edges)}"/>')
-        lines.append(
-            f'    <vehicle id="{vehicle_id}" type="bgCar" route="{route_id}" '
-            f'depart="{depart_time:.2f}" departLane="free" departSpeed="max"/>'
+        route_lines.append(f'    <route id="{route_id}" edges="{" ".join(route_edges)}"/>')
+        vehicle_rows.append(
+            (
+                depart_time,
+                f'    <vehicle id="{vehicle_id}" type="bgCar" route="{route_id}" '
+                f'depart="{depart_time:.2f}" departLane="free" departSpeed="max"/>',
+            )
         )
+
+    lines.extend(route_lines)
+    lines.append("")
+
+    # platoon 不再在 50s 左右过早入场，而是推迟到 120s 以后。
+    # 这样背景交通已经积累起来，四车车队会更明显地受到城市随机车流影响。
+    platoon_departures = [120.0, 120.8, 121.6, 122.4]
+    for index, depart_time in enumerate(platoon_departures):
+        vehicle_rows.append(
+            (
+                depart_time,
+                f'    <vehicle id="car{index}" type="platoonCar" route="platoonRoute" '
+                f'depart="{depart_time:.1f}" departLane="best" departSpeed="max"/>',
+            )
+        )
+
+    for _, vehicle_line in sorted(vehicle_rows, key=lambda item: item[0]):
+        lines.append(vehicle_line)
 
     lines.append("</routes>")
     lines.append("")
