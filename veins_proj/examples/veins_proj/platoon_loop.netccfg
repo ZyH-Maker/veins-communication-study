@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+               xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/netconvertConfiguration.xsd">
+    <input>
+        <node-files value="platoon_loop.nod.xml"/>
+        <edge-files value="platoon_loop.edg.xml"/>
+    </input>
+    <output>
+        <output-file value="platoon_loop.net.xml"/>
+    </output>
+</configuration>

@@ -1,0 +1,11 @@
+<edges>
+    <!--
+        top / bottom 是两条主要直道，长度远大于左右连接边。
+        right / left 虽然仍然是直角连接，但长度已经明显缩短，
+        可以让分析主要集中在直道巡航和事件传播上。
+    -->
+    <edge id="top" from="LT" to="RT" priority="-1" numLanes="2" speed="25.00"/>
+    <edge id="right" from="RT" to="RB" priority="-1" numLanes="2" speed="20.00"/>
+    <edge id="bottom" from="RB" to="LB" priority="-1" numLanes="2" speed="25.00"/>
+    <edge id="left" from="LB" to="LT" priority="-1" numLanes="2" speed="20.00"/>
+</edges>

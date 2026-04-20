@@ -1,41 +1,24 @@
-//
-// Copyright (C) 2019 Christoph Sommer <sommer@ccs-labs.org>
-//
-// Documentation for these modules is at http://veins.car2x.org/
-//
-// SPDX-License-Identifier: GPL-2.0-or-later
-//
-// This program is free software; you can redistribute it and/or modify
-// it under the terms of the GNU General Public License as published by
-// the Free Software Foundation; either version 2 of the License, or
-// (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-//
-// You should have received a copy of the GNU General Public License
-// along with this program; if not, write to the Free Software
-// Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-//
-
 #pragma once
 
 #include "veins/veins.h"
 
-// Version number of last release ("major.minor.patch") or an alpha version, if nonzero
+// 子项目版本号。
+// 如果后续需要发布或区分实验分支，可以直接修改这里。
 #define VEINS_PROJ_VERSION_MAJOR 0
 #define VEINS_PROJ_VERSION_MINOR 1
 #define VEINS_PROJ_VERSION_PATCH 0
 #define VEINS_PROJ_VERSION_ALPHA 0
 
-// Explicitly check Veins version number
+// 这里显式要求 Veins 至少是 5.2 系列。
+// 当前工程是基于 Veins 5.2/5.3 这一代接口写的，
+// 如果底层主项目版本过低，很多头文件和 API 会不兼容。
 #if !(VEINS_VERSION_MAJOR == 5 && VEINS_VERSION_MINOR >= 2)
 #error Veins version 5.2 or compatible required
 #endif
 
-// VEINS_PROJ_API macro. Allows us to use the same .h files for both building a .dll and linking against it
+// 下面这个宏用于控制共享库导出/导入。
+// 在 Windows 下会展开成 dllexport/dllimport，
+// 在 Linux 下通常不会造成额外影响，但保持这个写法是标准做法。
 #if defined(VEINS_PROJ_EXPORT)
 #define VEINS_PROJ_API OPP_DLLEXPORT
 #elif defined(VEINS_PROJ_IMPORT)
