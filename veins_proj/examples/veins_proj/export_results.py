@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-CONFIGS = ("NoComm", "WithBSM", "WithBSMAndEmergency")
+CONFIGS = ("NoComm", "WithBSM")
 
 
 def find_scavetool() -> str:
@@ -40,13 +40,13 @@ def export_one(scavetool: str, config_name: str, results_root: Path, export_root
 
     if vec_files:
         vector_output = export_root / f"{config_name}_vectors.csv"
-        if not run_export(scavetool, "CSV-V", vector_output, vec_files):
-            if not run_export(scavetool, "CSV-R", vector_output, vec_files):
-                raise RuntimeError("opp_scavetool failed to export vector CSV with exporters CSV-V and CSV-R")
+        if not run_export(scavetool, "CSV-R", vector_output, vec_files):
+            if not run_export(scavetool, "CSV-V", vector_output, vec_files):
+                raise RuntimeError("opp_scavetool failed to export vector CSV with exporters CSV-R and CSV-V")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Export OMNeT++ results to CSV for all platoon experiment configs.")
+    parser = argparse.ArgumentParser(description="Export OMNeT++ results to CSV for the current platoon experiment configs.")
     parser.add_argument("--results-root", default="results", help="Directory containing OMNeT++ .sca/.vec result files.")
     parser.add_argument("--export-root", default="analysis/export", help="Directory to write CSV files into.")
     args = parser.parse_args()

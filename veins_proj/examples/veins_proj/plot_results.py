@@ -2,28 +2,40 @@ from __future__ import annotations
 
 import argparse
 import csv
-import math
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 
-CONFIGS = ("NoComm", "WithBSM", "WithBSMAndEmergency")
+csv.field_size_limit(sys.maxsize)
 
-STYLE_BY_CONFIG = {
-    "NoComm": {"color": "#1f77b4", "linestyle": "-", "linewidth": 1.6, "zorder": 1, "alpha": 0.95},
-    "WithBSM": {"color": "#ff7f0e", "linestyle": "--", "linewidth": 2.0, "zorder": 3, "alpha": 0.95},
-    "WithBSMAndEmergency": {"color": "#2ca02c", "linestyle": "-", "linewidth": 1.8, "zorder": 2, "alpha": 0.85},
+CONFIGS = ("NoComm", "WithBSM")
+VEHICLES = ("car0", "car1", "car2", "car3", "car4")
+FOLLOWERS = ("car1", "car2", "car3", "car4")
+
+LINE_COLOR_BY_CONFIG = {
+    "NoComm": "#1f77b4",
+    "WithBSM": "#ff7f0e",
+}
+
+LINE_COLOR_BY_VEHICLE = {
+    "car0": "#1f77b4",
+    "car1": "#ff7f0e",
+    "car2": "#2ca02c",
+    "car3": "#d62728",
+    "car4": "#9467bd",
 }
 
 
-def split_series(cell: str) -> list[float]:
+def split_series(cell: str | None) -> list[float]:
     if cell is None:
         return []
+
     text = cell.strip().replace(";", " ").replace(",", " ")
     if not text:
         return []
-    values = []
+
+    values: list[float] = []
     for token in text.split():
         try:
             values.append(float(token))
@@ -33,6 +45,8 @@ def split_series(cell: str) -> list[float]:
 
 
 def parse_vector_csv(path: Path) -> dict[str, list[tuple[float, float]]]:
+    """Read vectors exported by either CSV-V or CSV-R scavetool formats."""
+
     result: dict[str, list[tuple[float, float]]] = defaultdict(list)
     if not path.exists():
         return result
@@ -67,161 +81,234 @@ def parse_vector_csv(path: Path) -> dict[str, list[tuple[float, float]]]:
 def parse_scalar_csv(path: Path) -> list[dict[str, str]]:
     if not path.exists():
         return []
-
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
 
 
-def extract_vehicle_suffix(name: str) -> str:
-    return name.split("_", 1)[1] if "_" in name else name
+def scalar_value(rows: list[dict[str, str]], module: str, name: str) -> float | None:
+    for row in rows:
+        row_module = row.get("module") or row.get("Module")
+        row_name = row.get("name") or row.get("Name")
+        row_value = row.get("value") or row.get("Value") or row.get("")
+
+        if row_module != module:
+            continue
+        if row_name != name:
+            continue
+        try:
+            return float(row_value or "")
+        except ValueError:
+            return None
+    return None
 
 
-def write_summary_csv(output_path: Path, scalar_rows_by_config: dict[str, list[dict[str, str]]]) -> None:
-    interesting = {
-        "statusMessagesSent",
-        "statusMessagesReceived",
-        "emergencyWarningsSent",
-        "emergencyWarningsReceived",
-        "meanEmergencyLatency",
-        "SentPackets",
-        "ReceivedBroadcasts",
-        "TotalLostPackets",
-        "SNIRLostPackets",
-    }
+def module_for_vehicle(rows: list[dict[str, str]], vehicle_id: str) -> str:
+    vehicle_index = vehicle_id.replace("car", "")
+    expected_fragment = f"node[{vehicle_index}].appl"
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["config", "module", "name", "value"])
-        for config_name, rows in scalar_rows_by_config.items():
-            for row in rows:
-                name = row.get("name", "")
-                if name not in interesting:
-                    continue
-                writer.writerow([config_name, row.get("module", ""), name, row.get("value", "")])
+    for row in rows:
+        module = row.get("module") or row.get("Module") or ""
+        if expected_fragment in module:
+            return module
+
+    return ""
 
 
-def plot_metric(prefix: str, title: str, ylabel: str, vectors_by_config: dict[str, dict[str, list[tuple[float, float]]]], output_dir: Path) -> None:
-    import matplotlib.pyplot as plt
-
-    vehicle_names = sorted(
-        {
-            extract_vehicle_suffix(name)
-            for config_vectors in vectors_by_config.values()
-            for name in config_vectors.keys()
-            if name.startswith(prefix)
-        }
-    )
-    if not vehicle_names:
-        return
-
-    fig, axes = plt.subplots(len(vehicle_names), 1, figsize=(10, 3 * len(vehicle_names)), sharex=True)
-    if len(vehicle_names) == 1:
-        axes = [axes]
-
-    for axis, vehicle_name in zip(axes, vehicle_names):
-        plotted = False
-        for config_name, config_vectors in vectors_by_config.items():
-            series_name = f"{prefix}{vehicle_name}"
-            series = config_vectors.get(series_name, [])
-            if not series:
-                continue
-            times = [item[0] for item in series]
-            values = [item[1] for item in series]
-            axis.plot(times, values, label=config_name, **STYLE_BY_CONFIG.get(config_name, {}))
-            plotted = True
-        axis.set_title(vehicle_name)
-        axis.set_ylabel(ylabel)
-        axis.grid(True)
-        if plotted:
-            axis.legend()
-
-    axes[-1].set_xlabel("time (s)")
-    fig.suptitle(title)
-    fig.tight_layout()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_dir / f"{prefix.rstrip('_')}_comparison.png", dpi=150)
-    plt.close(fig)
+def transition_times(max_time: float) -> list[tuple[float, str]]:
+    boundaries = [
+        (10, "accel +0.125"),
+        (42, "steady"),
+        (52, "decel -0.125"),
+        (84, "steady"),
+        (94, "accel +0.25"),
+        (110, "steady"),
+        (125, "decel -0.25"),
+        (141, "steady"),
+        (151, "accel +0.5"),
+        (159, "steady"),
+        (179, "decel -0.5"),
+        (187, "steady"),
+        (197, "accel +1.0"),
+        (201, "steady"),
+        (221, "decel -1.0"),
+        (225, "steady"),
+    ]
+    return [(time, label) for time, label in boundaries if 0 <= time <= max_time]
 
 
-def plot_metric_zoom(
-    prefix: str,
+def add_transition_lines(ax, max_time: float) -> None:
+    for time, _label in transition_times(max_time):
+        ax.axvline(time, color="red", linestyle="--", linewidth=0.9, alpha=0.75)
+
+
+def configure_time_axis(ax, max_time: float) -> None:
+    import matplotlib.ticker as ticker
+
+    ax.set_xlim(left=0, right=max_time)
+    ax.xaxis.set_major_locator(ticker.MultipleLocator(10))
+    ax.xaxis.set_minor_locator(ticker.MultipleLocator(5))
+    ax.grid(True, which="major", linewidth=0.7, alpha=0.55)
+    ax.grid(True, which="minor", linewidth=0.35, alpha=0.28)
+
+
+def plot_single_series(
+    config_name: str,
+    series_name: str,
     title: str,
     ylabel: str,
-    vectors_by_config: dict[str, dict[str, list[tuple[float, float]]]],
-    output_dir: Path,
-    x_min: float,
-    x_max: float,
+    vectors: dict[str, list[tuple[float, float]]],
+    output_path: Path,
 ) -> None:
     import matplotlib.pyplot as plt
 
-    vehicle_names = sorted(
-        {
-            extract_vehicle_suffix(name)
-            for config_vectors in vectors_by_config.values()
-            for name in config_vectors.keys()
-            if name.startswith(prefix)
-        }
-    )
-    if not vehicle_names:
+    series = vectors.get(series_name, [])
+    if not series:
         return
 
-    fig, axes = plt.subplots(len(vehicle_names), 1, figsize=(10, 3 * len(vehicle_names)), sharex=True)
-    if len(vehicle_names) == 1:
-        axes = [axes]
+    times = [item[0] for item in series]
+    values = [item[1] for item in series]
+    max_time = max(times)
 
-    for axis, vehicle_name in zip(axes, vehicle_names):
-        plotted = False
-        for config_name, config_vectors in vectors_by_config.items():
-            series_name = f"{prefix}{vehicle_name}"
-            series = [(t, v) for t, v in config_vectors.get(series_name, []) if x_min <= t <= x_max]
-            if not series:
-                continue
-            times = [item[0] for item in series]
-            values = [item[1] for item in series]
-            axis.plot(times, values, label=config_name, **STYLE_BY_CONFIG.get(config_name, {}))
-            plotted = True
-        axis.set_title(vehicle_name)
-        axis.set_ylabel(ylabel)
-        axis.set_xlim(x_min, x_max)
-        axis.grid(True)
-        if plotted:
-            axis.legend()
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(
+        times,
+        values,
+        color=LINE_COLOR_BY_CONFIG.get(config_name, "#1f77b4"),
+        linewidth=1.6,
+        label=config_name,
+    )
 
-    axes[-1].set_xlabel("time (s)")
-    fig.suptitle(title)
+    add_transition_lines(ax, max_time)
+    configure_time_axis(ax, max_time)
+
+    ax.set_title(title)
+    ax.set_xlabel("time (s)")
+    ax.set_ylabel(ylabel)
+    ax.legend()
+
     fig.tight_layout()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_dir / f"{prefix.rstrip('_')}_zoom.png", dpi=150)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=160)
     plt.close(fig)
 
 
-def plot_emergency_latency(vectors_by_config: dict[str, dict[str, list[tuple[float, float]]]], output_dir: Path) -> None:
+def plot_combined_series(
+    config_name: str,
+    series_prefix: str,
+    vehicle_ids: tuple[str, ...],
+    title: str,
+    ylabel: str,
+    vectors: dict[str, list[tuple[float, float]]],
+    output_path: Path,
+    ylim: tuple[float, float] | None = None,
+) -> None:
     import matplotlib.pyplot as plt
 
-    config_vectors = vectors_by_config.get("WithBSMAndEmergency", {})
-    names = sorted(name for name in config_vectors if name.startswith("emergencyLatency_"))
-    if not names:
+    series_by_vehicle = {
+        vehicle_id: vectors.get(f"{series_prefix}_{vehicle_id}", [])
+        for vehicle_id in vehicle_ids
+    }
+    series_by_vehicle = {
+        vehicle_id: series
+        for vehicle_id, series in series_by_vehicle.items()
+        if series
+    }
+    if not series_by_vehicle:
         return
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    for name in names:
-        series = config_vectors.get(name, [])
-        if not series:
-            continue
+    max_time = max(max(time for time, _value in series) for series in series_by_vehicle.values())
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    for vehicle_id, series in series_by_vehicle.items():
         times = [item[0] for item in series]
         values = [item[1] for item in series]
-        ax.scatter(times, values, label=extract_vehicle_suffix(name))
+        ax.plot(
+            times,
+            values,
+            color=LINE_COLOR_BY_VEHICLE.get(vehicle_id),
+            linewidth=0.9,
+            label=vehicle_id,
+        )
 
-    ax.set_title("Emergency Message Latency in WithBSMAndEmergency")
-    ax.set_xlabel("time (s)")
-    ax.set_ylabel("latency (s)")
-    ax.grid(True)
+    add_transition_lines(ax, max_time)
+    configure_time_axis(ax, max_time)
+
+    if ylim is not None:
+        ax.set_ylim(*ylim)
+    ax.set_title(title)
+    ax.set_xlabel("Time (s)")
+    ax.set_ylabel(ylabel)
     ax.legend()
+
     fig.tight_layout()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output_dir / "emergency_latency.png", dpi=150)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=180)
     plt.close(fig)
+
+
+def write_bsm_report(
+    output_path: Path,
+    vectors_by_config: dict[str, dict[str, list[tuple[float, float]]]],
+    scalar_rows_by_config: dict[str, list[dict[str, str]]],
+) -> None:
+    lines: list[str] = []
+    lines.append("BSM communication report")
+    lines.append("========================")
+    lines.append("")
+    lines.append("Packet loss format: lost/expected (percentage).")
+    lines.append("Packet loss times are detection times, not the original transmit times of lost packets.")
+    lines.append("")
+
+    for config_name in CONFIGS:
+        lines.append(f"[{config_name}]")
+
+        if config_name == "NoComm":
+            lines.append("No BSM is sent in this configuration.")
+            lines.append("")
+            continue
+
+        vectors = vectors_by_config.get(config_name, {})
+        scalar_rows = scalar_rows_by_config.get(config_name, [])
+
+        for vehicle_id in VEHICLES:
+            module = module_for_vehicle(scalar_rows, vehicle_id)
+
+            sent = scalar_value(scalar_rows, module, "statusMessagesSent") if module else None
+            received = scalar_value(scalar_rows, module, "statusMessagesReceived") if module else None
+            lost = scalar_value(scalar_rows, module, "statusPacketLossCount") if module else None
+            mean_latency = scalar_value(scalar_rows, module, "meanStatusLatency") if module else None
+
+            latency_series = vectors.get(f"statusLatency_{vehicle_id}", [])
+            loss_series = vectors.get(f"statusPacketLoss_{vehicle_id}", [])
+
+            received_i = int(received) if received is not None else len(latency_series)
+            lost_i = int(lost) if lost is not None else len(loss_series)
+            expected_i = received_i + lost_i
+            loss_rate_text = "N/A"
+            if expected_i > 0:
+                loss_rate_text = f"{lost_i}/{expected_i} ({lost_i / expected_i:.2%})"
+
+            loss_times = ", ".join(f"{time:.3f}s" for time, _value in loss_series)
+            if not loss_times:
+                loss_times = "none"
+
+            if mean_latency is None and latency_series:
+                mean_latency = sum(value for _time, value in latency_series) / len(latency_series)
+
+            latency_text = "N/A" if mean_latency is None else f"{mean_latency:.9f}s"
+            sent_text = "N/A" if sent is None else str(int(sent))
+
+            lines.append(f"- {vehicle_id}")
+            lines.append(f"  sent: {sent_text}")
+            lines.append(f"  received: {received_i}")
+            lines.append(f"  packet_loss: {loss_rate_text}")
+            lines.append(f"  packet_loss_detection_times: {loss_times}")
+            lines.append(f"  mean_latency: {latency_text}")
+
+        lines.append("")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main() -> int:
@@ -239,24 +326,93 @@ def main() -> int:
     export_root = Path(args.export_root).resolve()
     plot_root = Path(args.plot_root).resolve()
 
-    vectors_by_config = {}
-    scalar_rows_by_config = {}
+    vectors_by_config: dict[str, dict[str, list[tuple[float, float]]]] = {}
+    scalar_rows_by_config: dict[str, list[dict[str, str]]] = {}
+
     for config_name in CONFIGS:
         vectors_by_config[config_name] = parse_vector_csv(export_root / f"{config_name}_vectors.csv")
         scalar_rows_by_config[config_name] = parse_scalar_csv(export_root / f"{config_name}_scalars.csv")
 
-    summary_csv = plot_root / "summary.csv"
-    write_summary_csv(summary_csv, scalar_rows_by_config)
+    for config_name in CONFIGS:
+        vectors = vectors_by_config.get(config_name, {})
+        config_plot_root = plot_root / config_name
 
-    plot_metric("gap_", "Gap Comparison", "gap (m)", vectors_by_config, plot_root)
-    plot_metric("speed_", "Speed Comparison", "speed (m/s)", vectors_by_config, plot_root)
-    plot_metric("acceleration_", "Acceleration Comparison", "acceleration (m/s^2)", vectors_by_config, plot_root)
-    plot_metric_zoom("gap_", "Gap Comparison (Event Window)", "gap (m)", vectors_by_config, plot_root, 30, 220)
-    plot_metric_zoom("speed_", "Speed Comparison (Event Window)", "speed (m/s)", vectors_by_config, plot_root, 30, 220)
-    plot_metric_zoom("acceleration_", "Acceleration Comparison (Event Window)", "acceleration (m/s^2)", vectors_by_config, plot_root, 30, 220)
-    plot_emergency_latency(vectors_by_config, plot_root)
+        plot_combined_series(
+            config_name,
+            "speed",
+            VEHICLES,
+            f"{config_name} platoon speed",
+            "Speed (m/s)",
+            vectors,
+            config_plot_root / "cacc_speed.png",
+            ylim=(24.5, 30.5),
+        )
+
+        plot_combined_series(
+            config_name,
+            "acceleration",
+            VEHICLES,
+            f"{config_name} platoon commanded acceleration",
+            "Acceleration (m/s^2)",
+            vectors,
+            config_plot_root / "cacc_acceleration.png",
+            ylim=(-1.5, 1.5),
+        )
+
+        plot_combined_series(
+            config_name,
+            "gap",
+            FOLLOWERS,
+            f"{config_name} follower net spacing",
+            "Net spacing (m)",
+            vectors,
+            config_plot_root / "cacc_spacing.png",
+        )
+
+        plot_combined_series(
+            config_name,
+            "spacingError",
+            FOLLOWERS,
+            f"{config_name} follower spacing error",
+            "Spacing error (m)",
+            vectors,
+            config_plot_root / "cacc_spacing_error.png",
+        )
+
+        for vehicle_id in VEHICLES:
+            plot_single_series(
+                config_name,
+                f"speed_{vehicle_id}",
+                f"{config_name} speed of {vehicle_id}",
+                "speed (m/s)",
+                vectors,
+                config_plot_root / f"speed_{vehicle_id}.png",
+            )
+
+        for vehicle_id in FOLLOWERS:
+            plot_single_series(
+                config_name,
+                f"gap_{vehicle_id}",
+                f"{config_name} gap in front of {vehicle_id}",
+                "gap (m)",
+                vectors,
+                config_plot_root / f"gap_{vehicle_id}.png",
+            )
+
+        for vehicle_id in VEHICLES:
+            plot_single_series(
+                config_name,
+                f"acceleration_{vehicle_id}",
+                f"{config_name} acceleration of {vehicle_id}",
+                "acceleration (m/s^2)",
+                vectors,
+                config_plot_root / f"acceleration_{vehicle_id}.png",
+            )
+
+    write_bsm_report(plot_root / "bsm_communication_report.txt", vectors_by_config, scalar_rows_by_config)
 
     print(f"Plots written to: {plot_root}")
+    print(f"BSM report written to: {plot_root / 'bsm_communication_report.txt'}")
     return 0
 
 

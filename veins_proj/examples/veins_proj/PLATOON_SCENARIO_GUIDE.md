@@ -1,162 +1,100 @@
-# 车队场景说明
+# 车队场景运行说明
 
-## 场景目标
-这个示例的目标不是做复杂城市交通，而是做一个可控、可重复的车队通信实验。
+## 当前场景
 
-当前实验关注：
+当前场景是一个长直道上的 5 车队列实验，用于观察 BSM-CACC 在头车连续扰动下的跟随效果。
 
-- 无通信时，后车只靠 SUMO 默认跟车模型反应
-- 有周期状态广播时，后车能否更早、更平滑地调整速度
-- 再加上紧急事件消息后，突发事件响应是否进一步改善
+车队车辆：
 
-## 路网结构
-当前路网是一个封闭双车道回路，但已经做成了：
+- `car0`：头车。
+- `car1` ~ `car4`：后车。
 
-- 很长的上下直道
-- 很短的左右连接边
+路由文件是 [`platoon_loop.rou.xml`](platoon_loop.rou.xml)。车辆初始速度为 `25.5 m/s`，车辆长度为 `5 m`，初始车间距由 `departPos` 决定。
 
-目的很明确：
+当前不是 Erlangen 随机交通场景，也不是旧版本的 3 车急刹车场景。
 
-- 让车辆大部分时间运行在直道上
-- 减少弯道限速和转弯扰动对车间距分析的干扰
+## 头车运动
 
-相关文件：
+头车由 `ApplicationLayerTest::applyLeaderControl()` 控制。控制输入来自 `leaderBaseAcceleration(...)` 的分段加速度曲线：
 
-- [platoon_loop.nod.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.nod.xml)
-- [platoon_loop.edg.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.edg.xml)
-- [platoon_loop.netccfg](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.netccfg)
-- [platoon_loop.net.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.net.xml)
+- `0s - 10s`：预热，0 加速度。
+- `10s - 42s`：弱加速。
+- `52s - 84s`：弱减速。
+- `94s - 110s`：中等加速。
+- `125s - 141s`：中等减速。
+- `151s - 159s`：较强加速。
+- `179s - 187s`：较强减速。
+- `197s - 201s`：强加速。
+- `221s - 225s`：强减速。
 
-## 车辆与路线
-当前场景固定为 4 辆车：
+这些变速时刻会在绘图脚本中用红色虚线标出来。
 
-- `car0`：头车
-- `car1`
-- `car2`
-- `car3`
+## 两种运行配置
 
-它们都在同一车道出发，并且禁止换道。
-
-路线定义文件：
-- [platoon_loop.rou.xml](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/examples/veins_proj/platoon_loop.rou.xml)
-
-这里的 `vType` 没有显式指定 `carFollowModel`，因此 SUMO 默认使用：
-
-- `Krauss`
-
-关键参数是：
-
-- `tau = 1.0`
-- `minGap = 2.5`
-- `sigma = 0.5`
-- `accel = 2.6`
-- `decel = 4.5`
-
-## 三种配置
-
-### 1. `NoComm`
-只使用 SUMO 默认跟车模型。  
-没有无线通信。
-
-### 2. `WithBSM`
-所有车辆周期广播状态。  
-后车根据“直接前车 + 头车”的状态做简化协同控制。
-
-### 3. `WithBSMAndEmergency`
-在 `WithBSM` 的基础上，头车到达指定位置后触发一次事件：
-
-- 头车减速到目标速度
-- 广播一条紧急事件消息
-- 后车收到后用更快的制动时间响应
-
-## 当前应用层做了什么
-应用层文件：
-
-- [ApplicationLayerTest.h](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.h)
-- [ApplicationLayerTest.cc](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.cc)
-- [ApplicationLayerTest.ned](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTest.ned)
-- [ApplicationLayerTestMessage.msg](/c:/Users/zyh/Desktop/new/veins_proj/veins_proj/src/veins_proj/ApplicationLayerTestMessage.msg)
-
-当前实现分三部分：
-
-1. 周期状态广播  
-所有车都可能周期发送状态消息
-
-2. 事件触发  
-只有头车会在指定道路和指定位置附近触发事件
-
-3. 协同控制  
-后车收到周期状态广播后，会计算一个新的目标速度并通过 TraCI 下发给 SUMO
-
-## 为什么不是直接重写 SUMO 跟车模型
-当前项目采用的是“应用层通信增强控制”。
-
-也就是：
-
-- SUMO 继续负责底层车辆运动
-- Veins 负责真实无线通信过程
-- 应用层根据通信结果给 SUMO 一个新的目标速度
-
-这样做的好处是：
-
-- 代码复杂度可控
-- 逻辑更清晰
-- 容易单独分析通信时延和丢包的影响
-
-## 当前记录了哪些指标
-主要结果包括：
-
-- `speed_car*`
-- `gap_car*`
-- `acceleration_car*`
-- `emergencyLatency_car*`
-
-以及标量：
-
-- `statusMessagesSent`
-- `statusMessagesReceived`
-- `emergencyWarningsSent`
-- `emergencyWarningsReceived`
-- `meanEmergencyLatency`
-
-## 运行步骤
-
-### 1. 重新生成路网
-在 `examples/veins_proj` 目录下：
+`NoComm`
 
 ```bash
-netconvert -c platoon_loop.netccfg
+opp_run -u Cmdenv -c NoComm -f omnetpp.ini
 ```
 
-### 2. 编译项目
-在 `veins_proj` 根目录下：
+含义：
+
+- 不启用周期 BSM。
+- 头车仍按分段加速度曲线运动。
+- 后车不执行 BSM-CACC。
+
+`WithBSM`
 
 ```bash
-python3 configure --with-veins=../veins
-make
+opp_run -u Cmdenv -c WithBSM -f omnetpp.ini
 ```
 
-### 3. 运行三组实验
-在 `examples/veins_proj` 目录下：
+含义：
+
+- 所有车辆周期发送 BSM。
+- 后车使用直接前车 BSM 执行 CACC。
+- 记录 BSM 时延和丢包。
+
+如果在 Instant Veins/OMNeT++ IDE 中运行，可以在 Run Configurations 里分别选择 `NoComm` 和 `WithBSM`。
+
+## 主要配置文件
+
+- [`omnetpp.ini`](omnetpp.ini)：OMNeT++、Veins、无线通信和 CACC 参数。
+- [`platoon_loop.sumo.cfg`](platoon_loop.sumo.cfg)：SUMO 场景入口配置。
+- [`platoon_loop.rou.xml`](platoon_loop.rou.xml)：车辆类型、路线和初始位置。
+- [`ApplicationLayerTest.cc`](../../src/veins_proj/ApplicationLayerTest.cc)：BSM 发送、BSM 接收、头车控制、后车 CACC 控制。
+- [`PlatoonSafetyMessage.msg`](../../src/veins_proj/PlatoonSafetyMessage.msg)：自定义 BSM 字段。
+
+## 导出和画图
+
+先运行仿真，得到 `results/*.sca` 和 `results/*.vec`。
+
+然后导出 CSV：
 
 ```bash
-../../bin/veins_proj_run -u Qtenv -c NoComm omnetpp.ini
-../../bin/veins_proj_run -u Qtenv -c WithBSM omnetpp.ini
-../../bin/veins_proj_run -u Qtenv -c WithBSMAndEmergency omnetpp.ini
+python export_results.py
 ```
 
-## 当前最值得看的图
-当前版本最建议保留 5 类结果：
+再画图：
 
-1. `gap`
-2. `speed`
-3. `acceleration`
-4. `emergency latency`
-5. 状态广播与紧急消息的发送/接收统计
+```bash
+python plot_results.py
+```
 
-这样可以直接支撑你最核心的结论：
+默认输出目录：
 
-- 通信是否让后车更早反应
-- 通信是否让速度和加速度更平滑
-- 通信是否改善了最小车间距
-- 紧急消息的传播时延有多大
+- CSV：`analysis/export`
+- 图片和报告：`analysis/plots`
+
+## 调参重点
+
+优先调这些参数：
+
+- `desiredTimeHeadway`：期望时间头距，越大则期望间距越大。
+- `minCooperativeGap`：最低静态净间距。
+- `gapControlGain`：间距误差对加速度命令的影响。
+- `predecessorSpeedGain`：直接前车速度差对加速度命令的影响。
+- `bsmDropProbability`：人工 BSM 丢包概率。
+- `bsmExtraDelay`：人工 BSM 额外延迟。
+
+如果三条或多条速度曲线几乎完全重合，要看当前比较对象。当前只有 `NoComm` 和 `WithBSM` 两组；如果两组表现接近，说明在当前参数和场景下，通信控制没有明显改变车辆运动，或者 SUMO 原始跟车模型/初始间距已经足够稳定。

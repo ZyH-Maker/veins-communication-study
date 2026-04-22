@@ -1,52 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <routes>
-    <!--
-        当前车辆类型仍然使用 SUMO 默认的 Krauss 跟车模型。
-        这里没有显式写 carFollowModel，因此 SUMO 会采用默认模型。
-
-        关键参数说明：
-        accel: 最大加速度
-        decel: 常规舒适减速度
-        sigma: 驾驶随机性
-        tau: 期望时间头距
-        minGap: 最小静态安全间距
-        lc*: 全部设为 0，表示不换道，保持队列结构
-    -->
     <vType id="platoonCar"
-           accel="3.2"
-           decel="4.5"
-           sigma="0.1"
-           tau="0.7"
+           accel="5.0"
+           decel="8.0"
+           sigma="0.0"
+           tau="0.6"
            length="5.0"
-           minGap="1.5"
-           maxSpeed="30.0"
+           minGap="2.0"
+           maxSpeed="40.0"
            lcStrategic="0"
            lcCooperative="0"
            lcSpeedGain="0"
            lcKeepRight="0"/>
 
-    <!--
-        路由重复多圈，保证仿真时不会因为路由过短而提前结束。
-        由于直道已经很长，车辆大部分时间会在 top / bottom 上巡航。
-    -->
-    <route id="loopRoute"
-           edges="top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left
-                  top right bottom left"/>
+    <route id="runwayRoute" edges="E0"/>
 
-    <!--
-        所有车辆从静止插入，避免 SUMO 因初始安全检查而推迟插车。
-        由于 top 直道已经很长，这里把初始位置也同步拉大。
-    -->
-    <vehicle id="car0" type="platoonCar" route="loopRoute" depart="0" departLane="0" departPos="500" departSpeed="0"/>
-    <vehicle id="car1" type="platoonCar" route="loopRoute" depart="0" departLane="0" departPos="430" departSpeed="0"/>
-    <vehicle id="car2" type="platoonCar" route="loopRoute" depart="0" departLane="0" departPos="360" departSpeed="0"/>
-    <vehicle id="car3" type="platoonCar" route="loopRoute" depart="0" departLane="0" departPos="290" departSpeed="0"/>
+    <vehicle id="car0" type="platoonCar" route="runwayRoute" depart="0" departLane="0" departPos="300.0" departSpeed="25.5"/>
+    <vehicle id="car1" type="platoonCar" route="runwayRoute" depart="0" departLane="0" departPos="277.7" departSpeed="25.5"/>
+    <vehicle id="car2" type="platoonCar" route="runwayRoute" depart="0" departLane="0" departPos="255.4" departSpeed="25.5"/>
+    <vehicle id="car3" type="platoonCar" route="runwayRoute" depart="0" departLane="0" departPos="233.1" departSpeed="25.5"/>
+    <vehicle id="car4" type="platoonCar" route="runwayRoute" depart="0" departLane="0" departPos="210.8" departSpeed="25.5"/>
 </routes>

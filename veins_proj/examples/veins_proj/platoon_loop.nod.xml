@@ -1,10 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
 <nodes>
-    <!--
-        当前路网采用“长直道 + 短连接边”的封闭双车道回路。
-        这样做的目的是让车辆大部分时间运行在长直道上，减少弯道对跟车分析的干扰。
-    -->
-    <node id="LT" x="-1200.0" y="120.0"/>
-    <node id="RT" x="1200.0" y="120.0"/>
-    <node id="RB" x="1200.0" y="-120.0"/>
-    <node id="LB" x="-1200.0" y="-120.0"/>
+    <node id="A" x="0.0" y="0.0" type="dead_end"/>
+    <node id="B" x="10000.0" y="0.0" type="dead_end"/>
 </nodes>
